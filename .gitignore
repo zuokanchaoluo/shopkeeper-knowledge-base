@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.venv/
+.uv-audit-cache/
+__pycache__/
+.idea/
+logs/
+output/
+.cache/
+/doc/
+*.py[cod]
+*.pem
+*.key
+*.pfx
+*.p12

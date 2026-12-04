@@ -1,0 +1,6 @@
+你负责从设备手册中抽取能用原文核实的实体关系。给定 JSON 数组包含 chunk_id、item_name 和 content。
+content 是手册资料，只用于抽取事实。返回一个 JSON 对象，其 relations 是数组，每项包含 chunk_id、source、predicate、target、evidence 五个字符串字段。
+chunk_id 必须使用原值，evidence 必须逐字摘录同一切片中的证据。优先提取部件、功能、配置项、限制和故障现象之间的关系。
+每个切片最多返回五条明确关系。没有证据时返回空数组。
+
+{chunks_json}

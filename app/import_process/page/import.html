@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文件导入服务</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f5f7fa;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 800px;
+            background-color: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #2c3e50;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .upload-area {
+            border: 2px dashed #3498db;
+            border-radius: 8px;
+            padding: 40px;
+            text-align: center;
+            cursor: pointer;
+            transition: background-color 0.3s;
+            margin-bottom: 20px;
+        }
+        .upload-area:hover {
+            background-color: #ecf6fd;
+        }
+        .upload-icon {
+            font-size: 48px;
+            color: #3498db;
+            margin-bottom: 10px;
+        }
+        .file-input {
+            display: none;
+        }
+        .btn {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: background-color 0.3s;
+        }
+        .btn:hover {
+            background-color: #2980b9;
+        }
+        .btn:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
+        .file-list {
+            margin-top: 30px;
+        }
+        .file-item {
+            background-color: #fff;
+            border: 1px solid #e0e0e0;
+            border-radius: 6px;
+            padding: 15px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .file-info {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            margin-right: 20px;
+        }
+        .file-name {
+            font-weight: 600;
+            color: #333;
+        }
+        .file-size {
+            font-size: 12px;
+            color: #7f8c8d;
+            margin-top: 4px;
+        }
+        .status-badge {
+            padding: 5px 10px;
+            border-radius: 15px;
+            font-size: 12px;
+            font-weight: bold;
+            color: white;
+            min-width: 80px;
+            text-align: center;
+        }
+        .status-queued { background-color: #7f8c8d; }
+        .status-uploading { background-color: #f39c12; }
+        .status-processing { background-color: #3498db; }
+        .status-completed { background-color: #2ecc71; }
+        .status-error { background-color: #e74c3c; }
+        
+        /* 简单的进度条 */
+        .progress-bar-container {
+            width: 100%;
+            height: 4px;
+            background-color: #f0f0f0;
+            margin-top: 8px;
+            border-radius: 2px;
+            overflow: hidden;
+            display: none;
+        }
+        .progress-bar {
+            height: 100%;
+            background-color: #f39c12;
+            width: 0%;
+            transition: width 0.3s, background-color 0.3s;
+        }
+
+        /* 任务日志（可展开/收起） */
+        .log-details {
+            margin-top: 8px;
+            font-size: 12px;
+            color: #7f8c8d;
+        }
+        .log-details summary {
+            cursor: pointer;
+            user-select: none;
+            color: #6c7a89;
+        }
+        .log-list {
+            margin: 6px 0 0 16px;
+            padding: 0;
+        }
+        .log-list li {
+            margin: 2px 0;
+            line-height: 1.4;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📄 知识库文件导入</h1>
+    
+    <div class="upload-area" id="dropZone" onclick="document.getElementById('fileInput').click()">
+        <div class="upload-icon">☁️</div>
+        <p>点击或拖拽文件到此处 (PDF/MD)</p>
+        <input type="file" id="fileInput" class="file-input" multiple accept=".pdf,.md">
+    </div>
+
+    <div id="fileList" class="file-list">
+        <!-- 文件列表将在这里生成 -->
+    </div>
+</div>
+
+<script>
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const fileList = document.getElementById('fileList');
+    const fileQueue = [];
+    const maxActiveImports = 2;
+    let activeImports = 0;
+
+    dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.style.backgroundColor = '#ecf6fd';
+    });
+
+    dropZone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dropZone.style.backgroundColor = '';
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.style.backgroundColor = '';
+        handleFiles(e.dataTransfer.files);
+    });
+
+    fileInput.addEventListener('change', (e) => {
+        handleFiles(e.target.files);
+        e.target.value = '';
+    });
+
+    function handleFiles(files) {
+        for (const file of files) {
+            fileQueue.push({ file, itemEl: addFileItem(file) });
+        }
+        processQueue();
+    }
+
+    function processQueue() {
+        while (activeImports < maxActiveImports && fileQueue.length > 0) {
+            const { file, itemEl, taskId, totalStages } = fileQueue.shift();
+            activeImports++;
+            const job = taskId ? retryFile(taskId, itemEl, totalStages) : uploadFile(file, itemEl);
+            job.finally(() => {
+                activeImports--;
+                processQueue();
+            });
+        }
+    }
+
+    function updateProgressBar(bar, percentage) {
+        bar.style.width = percentage + '%';
+        if (percentage >= 100) {
+            bar.style.backgroundColor = '#3498db'; // 蓝色
+        } else {
+            bar.style.backgroundColor = '#f39c12'; // 橘红色
+        }
+    }
+
+    function addFileItem(file) {
+        const html = `
+            <div class="file-item">
+                <div class="file-info">
+                    <span class="file-name"></span>
+                    <span class="file-size">${Number.isFinite(file.size) ? (file.size / 1024).toFixed(2) + ' KB' : ''}</span>
+                    <div class="progress-bar-container">
+                        <div class="progress-bar"></div>
+                    </div>
+                    <details class="log-details">
+                        <summary>日志（点击展开）</summary>
+                        <ul class="log-list"></ul>
+                    </details>
+                    <div><button type="button" class="retry-import" hidden>继续导入</button></div>
+                </div>
+                <div class="status-badge status-queued">排队中</div>
+            </div>
+        `;
+        fileList.insertAdjacentHTML('afterbegin', html);
+        const itemEl = fileList.firstElementChild;
+        itemEl.querySelector('.file-name').textContent = file.name;
+        return itemEl;
+    }
+
+    async function uploadFile(file, itemEl) {
+        const statusBadge = itemEl.querySelector('.status-badge');
+        const progressBar = itemEl.querySelector('.progress-bar');
+        const progressContainer = itemEl.querySelector('.progress-bar-container');
+
+        // 构建FormData
+        const formData = new FormData();
+        formData.append('files', file);
+
+        try {
+            statusBadge.textContent = '上传中...';
+            statusBadge.className = 'status-badge status-uploading';
+            progressContainer.style.display = 'block';
+
+            const response = await fetch('/upload', {
+                method: 'POST',
+                body: formData
+            });
+
+            const result = await readResponse(response);
+            const taskId = result.task_ids[0]; // 假设一次传一个或取第一个
+
+            const totalStages = file.name.toLowerCase().endsWith('.pdf') ? 9 : 8;
+            updateProgressBar(progressBar, Math.round(100 / totalStages));
+            statusBadge.textContent = '处理中...';
+            statusBadge.className = 'status-badge status-processing';
+
+            await pollStatus(taskId, itemEl, totalStages);
+        } catch (error) {
+            showFailure(itemEl, error.message || '上传失败，请检查导入服务。');
+        }
+    }
+
+    async function readResponse(response) {
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败（HTTP ${response.status}）`);
+        return data;
+    }
+
+    async function retryFile(taskId, itemEl, totalStages) {
+        const badge = itemEl.querySelector('.status-badge');
+        try {
+            await readResponse(await fetch(`/retry/${taskId}`, { method: 'POST' }));
+            badge.textContent = '处理中...';
+            badge.className = 'status-badge status-processing';
+            await pollStatus(taskId, itemEl, totalStages);
+        } catch (error) {
+            showFailure(itemEl, error.message);
+            itemEl.querySelector('.retry-import').hidden = false;
+        }
+    }
+
+    function normalizeDoneLog(text) {
+        // 后端可能返回中文节点名，也可能已拼接“已完成”
+        if (typeof text !== 'string') return String(text);
+        return text.endsWith('已完成') ? text : `${text}已完成`;
+    }
+
+    function normalizeRunningLog(text) {
+        // 后端可能返回中文节点名，也可能已拼接“正在进行.../处理中...”
+        if (typeof text !== 'string') return String(text);
+        if (text.startsWith('正在进行')) return text.endsWith('...') ? text : `${text}...`;
+        return `正在进行${text}...`;
+    }
+
+    function renderLogs(itemEl, doneList, runningList, error = '', imageProgress = null, pdfDetail = '') {
+        const logSummary = itemEl.querySelector('.log-details summary');
+        const logListEl = itemEl.querySelector('.log-list');
+        const logDetails = itemEl.querySelector('.log-details');
+
+        const done = Array.isArray(doneList) ? doneList : [];
+        const running = Array.isArray(runningList) ? runningList : [];
+
+        // 更新 summary（即使收起也能看到进度）
+        const imageCount = imageProgress ? `，图片 ${imageProgress.processed}/${imageProgress.total}` : '';
+        logSummary.textContent = `日志（已完成${done.length}，进行中${running.length}${imageCount}，点击展开）`;
+
+        // 清空并重建列表
+        logListEl.innerHTML = '';
+        const lines = [
+            ...done.map(normalizeDoneLog),
+            ...running.map(normalizeRunningLog),
+        ];
+        if (imageProgress) {
+            const { processed, total, failed } = imageProgress;
+            const fallbackCount = failed ? `，${failed} 张使用默认描述` : '';
+            const stage = processed < total ? '生成图片摘要' : '保存图片和更新 Markdown';
+            lines.push(`${stage}（${processed}/${total}${fallbackCount}）`);
+        }
+        if (pdfDetail) lines.push(pdfDetail);
+        if (error) lines.push(error);
+
+        if (lines.length === 0) {
+            const li = document.createElement('li');
+            li.textContent = '暂无日志';
+            logListEl.appendChild(li);
+        } else {
+            for (const line of lines) {
+                const li = document.createElement('li');
+                li.textContent = line;
+                logListEl.appendChild(li);
+            }
+        }
+
+        // 如果没有任何日志，默认收起；否则保持用户选择
+        if (lines.length === 0) {
+            logDetails.open = false;
+        }
+    }
+
+    function showFailure(itemEl, error, doneList, runningList) {
+        const statusBadge = itemEl.querySelector('.status-badge');
+        statusBadge.textContent = '失败';
+        statusBadge.className = 'status-badge status-error';
+        renderLogs(itemEl, doneList, runningList, error);
+        itemEl.querySelector('.log-details').open = true;
+    }
+
+    async function pollStatus(taskId, itemEl, totalStages) {
+        const statusBadge = itemEl.querySelector('.status-badge');
+        const progressBar = itemEl.querySelector('.progress-bar');
+        let failures = 0;
+
+        while (true) {
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            let data;
+            try {
+                const res = await fetch(`/status/${taskId}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                data = await res.json();
+                failures = 0;
+            } catch (error) {
+                failures++;
+                if (failures >= 4) throw new Error('暂时无法查询任务状态，请查看导入服务日志。');
+                continue;
+            }
+            if (data.status === 'failed' || data.status === 'waiting') {
+                if (data.status === 'waiting') {
+                    statusBadge.textContent = '等待 MinerU';
+                    statusBadge.className = 'status-badge status-queued';
+                    renderLogs(itemEl, data.done_list, [], data.error, null, data.pdf_detail);
+                    itemEl.querySelector('.log-details').open = true;
+                } else {
+                    showFailure(itemEl, data.error || '导入失败，请查看导入服务日志。', data.done_list, data.running_list);
+                }
+                const button = itemEl.querySelector('.retry-import');
+                button.hidden = false;
+                button.onclick = () => {
+                    button.hidden = true;
+                    statusBadge.textContent = '排队中';
+                    statusBadge.className = 'status-badge status-queued';
+                    fileQueue.push({ taskId, itemEl, totalStages });
+                    processQueue();
+                };
+                return;
+            }
+            if (!data.status) throw new Error('导入服务找不到该任务，请查看导入服务日志。');
+
+            const imageProgress = data.running_list?.includes('Markdown图片处理') && data.image_progress?.total
+                ? data.image_progress
+                : null;
+            renderLogs(itemEl, data.done_list, data.running_list, '', imageProgress, data.pdf_detail);
+            if (data.status === 'completed') {
+                statusBadge.textContent = '已完成';
+                statusBadge.className = 'status-badge status-completed';
+                updateProgressBar(progressBar, 100);
+                return;
+            }
+            const completedStages = Array.isArray(data.done_list) ? data.done_list.length : 0;
+            const imageFraction = imageProgress ? 0.9 * imageProgress.processed / imageProgress.total : 0;
+            updateProgressBar(progressBar, Math.min(99, Math.round(100 * (completedStages + imageFraction) / totalStages)));
+        }
+    }
+
+    async function watchExistingTask(taskId) {
+        if (!/^[a-f0-9-]{36}$/.test(taskId)) return;
+        const data = await readResponse(await fetch(`/status/${taskId}`));
+        const name = data.file_name || `导入任务 ${taskId}`;
+        const itemEl = addFileItem({ name });
+        const badge = itemEl.querySelector('.status-badge');
+        itemEl.querySelector('.progress-bar-container').style.display = 'block';
+        badge.textContent = '查询中...';
+        badge.className = 'status-badge status-processing';
+        try {
+            await pollStatus(taskId, itemEl, name.toLowerCase().endsWith('.md') ? 8 : 9);
+        } catch (error) {
+            showFailure(itemEl, error.message);
+        }
+    }
+
+    for (const taskId of new Set(new URLSearchParams(location.search).getAll('task'))) {
+        watchExistingTask(taskId).catch(error => console.error(error.message));
+    }
+</script>
+
+</body>
+</html>
